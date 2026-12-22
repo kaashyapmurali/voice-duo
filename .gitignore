@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Local
+.pi/
+.env
+.DS_Store
+*.wav
+*.aiff
+runs/
+
+# Local notes for agents
+*.private.md
+CLAUDE.md
+local/

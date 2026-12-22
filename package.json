@@ -1,0 +1,27 @@
+{
+  "name": "voice-duo",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "A voice layer for coding agents: the agent writes the words, a live voice speaks them. Works with Pi.",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/voice-duo/index.ts"
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kaashyapmurali/voice-duo.git"
+  },
+  "os": [
+    "darwin"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

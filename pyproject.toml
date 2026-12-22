@@ -1,0 +1,28 @@
+[project]
+name = "voice-duo"
+version = "0.0.1"
+description = "A voice layer for coding agents: the agent writes the words, a live voice speaks them"
+readme = "README.md"
+authors = [
+    { name = "Kaashyap Murali", email = "kaashyapmurali@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "google-genai>=3.9.0",
+    "numpy>=2.5.5",
+    "pysilero-vad>=3.4.1",
+    "textual>=8.2.8",
+]
+
+[project.scripts]
+voice-duo = "voice_duo.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "soundfile>=0.14.0",
+]
