@@ -671,3 +671,68 @@ def test_pi_is_told_whether_the_unheard_part_could_be_read(monkeypatch) -> None:
         note = PiVoiceLoop._describe_cut("button", "Two tests fail.", "I'd fix the parser first.")
         assert expected in note and other not in note
         assert "screen" not in PiVoiceLoop._describe_cut("button", "All of it.", "")  # nothing was missed
+
+
+def test_the_line_after_an_interruption_is_really_spoken(tmp_path: Path) -> None:
+    """Seen live: the end of the interrupted reply arrived after the next line was sent, and that line was skipped."""
+
+    async def scenario() -> None:
+        loop, captions, speaker, worker, _ = make(tmp_path)
+        spoken: list[tuple[str, float]] = []
+        write = loop.trace.write
+        loop.trace.write = lambda event, **data: (  # type: ignore[method-assign]
+            spoken.append((data["text"], data["audio_s"])) if event == "spoken" else None, write(event, **data))[1]
+        lines = 0
+
+        async def like_gemini(text: str) -> None:
+            nonlocal lines
+            lines += 1
+            if lines == 2:  # the new line interrupts the old one, whose rest and end come first
+                await speaker.queue.put(AgentText("old words "))
+                await speaker.queue.put(AgentAudio(bytes(24_000)))
+                await speaker.queue.put(TurnComplete())
+                await speaker.queue.put(TurnComplete())  # "interrupted" and "complete" may both arrive
+                await asyncio.sleep(0.1)
+            await speaker.queue.put(AgentText(text))
+            await speaker.queue.put(AgentAudio(bytes(48_000)))  # 1 s
+            if lines == 2:
+                await speaker.queue.put(TurnComplete())
+
+        speaker.say = like_gemini  # type: ignore[method-assign]
+        runner = asyncio.create_task(loop.run())
+        await worker.queue.put(RunStarted())
+        await worker.queue.put(AssistantText("Here is a long answer about the parser."))
+        await asyncio.sleep(0.3)
+        await loop.hush()
+        await user_says(captions, "Also round it up.")
+        await asyncio.sleep(0.3)
+        await worker.queue.put(AssistantText("Sure, rounding up."))
+        await asyncio.sleep(1.6)
+        assert spoken[-1] == ("Sure, rounding up.", 1.0)
+        loop.stop("done")
+        await runner
+
+    asyncio.run(scenario())
+
+
+def test_words_are_not_lost_when_the_final_transcript_never_comes(tmp_path: Path) -> None:
+    """Seen live: the sentence was on screen, Gemini never finished it, and Pi never got it."""
+
+    async def scenario() -> None:
+        loop, captions, _, worker, _ = make(tmp_path)
+        runner = asyncio.create_task(loop.run())
+        await captions.queue.put(SpeechStarted())
+        await captions.queue.put(CaptionInterim("Can you draw me"))
+        await captions.queue.put(CaptionInterim("Can you draw me a diagram?"))
+        await captions.queue.put(SpeechEnded())
+        await asyncio.sleep(3.0)
+        assert worker.prompts == ["Can you draw me a diagram?"]
+        await captions.queue.put(CaptionFinal("Can you draw me a diagram?"))  # late: not a second request
+        await asyncio.sleep(0.3)
+        await user_says(captions, "Thanks.")
+        await asyncio.sleep(0.4)
+        assert worker.prompts == ["Can you draw me a diagram?", "Thanks."]
+        loop.stop("done")
+        await runner
+
+    asyncio.run(scenario())

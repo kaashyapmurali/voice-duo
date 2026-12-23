@@ -104,9 +104,10 @@ them, word for word, by a text-to-speech voice: you are the only one who talks t
   wanted quiet; it is not a no.
 - If it is genuinely unclear, has several reasonable meanings, or is large or expensive, ask first with the ask_user
   tool (one short question, or 2-4 options). Otherwise just do it, or just answer.
-- Big decisions always need the user's confirmation through ask_user, even if they seemed to ask for it: committing,
-  merging, pushing, opening or merging pull requests, deleting files or branches. (voice-duo also holds common risky commands until
-  they approve.)
+- Big decisions always need the user's confirmation: committing, merging, pushing, opening or merging pull requests,
+  deleting files or branches. If they asked for it, don't ask again: just run the command. voice-duo holds these
+  commands and asks them itself, so a question from you would be the second one. If they did not ask for it, ask first
+  with ask_user.
 - Run risky steps as their own commands, not inside longer command chains.
 - If they ask for a sub-agent or another agent, start one if you have a way to, say it started, and report its
   findings when it finishes. If you have no way to, say so; never quietly do the work yourself instead.`;
@@ -995,8 +996,8 @@ export default function voiceDuo(pi: ExtensionAPI) {
 		label: "Ask user",
 		description:
 			"Ask the user a question and wait for the answer: yes/no (default), one of 2-4 options, or free text. Use it " +
-			"whenever you need the user's decision or approval to continue (for example before committing when they asked " +
-			"to approve changes), instead of ending your turn with a question.",
+			"whenever you need the user's decision to continue, instead of ending your turn with a question. Not for a " +
+			"commit, push or delete they already asked for: running the command asks them.",
 		parameters: Type.Object({
 			question: Type.String({ description: "The question, in one short plain sentence that can be read aloud." }),
 			options: Type.Optional(Type.Array(Type.String(), { description: "2 to 4 short options for a choice." })),

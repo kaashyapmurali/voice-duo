@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -123,6 +125,75 @@ class SpeechStarted:
 @dataclass(frozen=True)
 class SpeechEnded:
     """The local voice detector heard the speech stop (after its hangover)."""
+
+
+_NOT_SPEECH = re.compile(r"[*$`\\#]|\n")  # markup: seen live, the model sometimes sends its own notes as a transcript
+_WORD = re.compile(r"[\w']+")
+
+
+@dataclass
+class LiveText:
+    """Cleans the interim transcripts of one utterance after another.
+
+    Seen live with `gemini-transcribe-live-1`: an utterance's interims can start with a piece of the previous one
+    ("am I looking at? So, I was testing it"), and can briefly hold text that is not speech at all. Final transcripts
+    are clean. Only words that were there from the first interim are treated as leftovers, and only until the user has
+    been talking for `repeat_after_s` with nothing new: then they really are repeating themselves.
+    """
+
+    repeat_after_s: float = 1.2
+    clock: Callable[[], float] = time.monotonic
+    _previous: list[str] = field(default_factory=list)
+    _leftover: bool | None = None  # None: no interim yet in this utterance
+    _since: float = 0.0
+    _confirmed: int = 0  # leading words already shown to be leftovers in this utterance
+
+    def start(self) -> None:
+        self._leftover, self._confirmed = None, 0
+
+    def finish(self, final: str) -> None:
+        self._previous = [w.lower() for w in _WORD.findall(final)]
+
+    def clean(self, interim: str) -> str | None:
+        """The words of this utterance so far ("" while only leftovers are there); None if it is not speech."""
+        if _NOT_SPEECH.search(interim):
+            return None
+        words = list(_WORD.finditer(interim))
+        run, inside = self._leftover_run([w.group().lower() for w in words])
+        if self._leftover is None and words:
+            # Usually the leftover comes alone first. If new words came with it, it must be clearly one: a longer
+            # piece from inside the previous sentence, closed by punctuation ("from the agent. Okay, close").
+            closed = 3 <= run < len(words) and any(c in ".?!" for c in interim[words[run - 1].end():words[run].start()])
+            self._leftover, self._since = run == len(words) or (inside and closed), self.clock()
+        if not self._leftover or not run:
+            return interim
+        if run == len(words):
+            if self.clock() - self._since < self.repeat_after_s:
+                return ""
+            self._leftover = False
+            return interim
+        following = words[run].group()
+        closed = any(c in ".?!" for c in interim[words[run - 1].end():words[run].start()])
+        known = 0 < self._confirmed <= run  # seen live: a later interim can lose the punctuation again
+        if not known and not closed and (not following[0].isupper() or following.split("'")[0] == "I"):
+            # No new sentence starts here: "Can you draw" after "Can you pinpoint why?" is all new speech.
+            return interim
+        self._confirmed = run
+        return interim[words[run].start():]
+
+    def _leftover_run(self, words: list[str]) -> tuple[int, bool]:
+        """How many of the first words are, in order, a piece of the previous utterance (its last word may be cut:
+        "take" for "takes"), and whether that piece starts after the utterance's first word."""
+        best, inside = 0, False
+        for i in range(len(self._previous)):
+            n = 0
+            while n < len(words) and i + n < len(self._previous) and words[n] == self._previous[i + n]:
+                n += 1
+            if 0 < n < len(words) and i + n < len(self._previous):
+                n += len(words[n]) >= 3 and self._previous[i + n].startswith(words[n])
+            if n > best:
+                best, inside = n, i > 0
+        return best, inside
 
 
 CaptionEvent = CaptionInterim | CaptionFinal | SpeechStarted | SpeechEnded

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
-from voice_duo.captions import CaptionFinal, CaptionInterim, CaptionStream, SpeechEnded, SpeechStarted
+from voice_duo.captions import CaptionFinal, CaptionInterim, CaptionStream, LiveText, SpeechEnded, SpeechStarted
 from voice_duo.config import LIVE_PRICE_PER_M, Settings, user_settings
 from voice_duo.cues import heard_chime, thinking_pulse
 from voice_duo.orchestrator import ApprovalMode, UserRequest, match_option, yes_or_no
@@ -167,6 +167,9 @@ class PiVoiceLoop:
     _turn: list[str] = field(default_factory=list)  # final transcripts of the user's current turn
     _turn_question: str | None = None  # the question that was open when the user started this turn: what they answer
     _user_active: bool = False  # the voice detector hears the user right now
+    _interim: str = ""  # the live transcript of the current utterance
+    _live: LiveText = field(default_factory=LiveText)
+    _final_replaced: bool = False  # the live transcript was used because the final one never came
     _awaiting_final: bool = False  # speech ended; its transcript has not arrived yet
     _speech_ended_at: float = 0.0
     _turn_task: asyncio.Task[None] | None = None
@@ -185,6 +188,8 @@ class PiVoiceLoop:
     _retried_line: bool = False
     _failed_keys: dict[int, float] = field(default_factory=dict)  # slot -> when it may be tried again
     _key_ready: asyncio.Event = field(default_factory=asyncio.Event)  # cleared while switching to another key
+    _turn_open: bool = False  # the voice was given a line and has not said it is finished
+    _stale_turn: bool = False  # a newer line replaced one that was still open: ignore the rest of the old one
     _key_switches: int = 0
     _last_audio_at: float = 0.0  # when the voice last sent audio
     _waiting_since: float = 0.0  # the user's turn went to Pi and nothing has been said yet (0: not waiting)
@@ -282,6 +287,7 @@ class PiVoiceLoop:
     def _forget_turn(self) -> None:
         """Drop a half-finished utterance: its end will not be heard, and the voice must not wait for it."""
         self._turn.clear()
+        self._interim = ""
         self._user_active = self._awaiting_final = False
 
     async def press_talk(self) -> None:
@@ -371,6 +377,8 @@ class PiVoiceLoop:
                         if not self._turn:
                             self._turn_question = next(iter(self.pending), None)
                         self._user_active = True
+                        self._interim, self._final_replaced = "", False
+                        self._live.start()
                         await self._stop_waiting(flush=True)
                         self._awaiting_final = True
                     case SpeechEnded():
@@ -378,13 +386,23 @@ class PiVoiceLoop:
                         self._speech_ended_at = time.monotonic()
                         self._schedule_turn_end()
                     case CaptionInterim(text=text):
-                        self.view.user_live(" ".join([*self._turn, text]))
                         self.trace.write("caption_interim", text=text)
+                        shown = self._live.clean(text)
+                        if shown is None:
+                            continue  # not speech: never shown, never sent
+                        self._interim = text = shown
+                        if not text.strip():
+                            continue  # only a piece of the previous sentence so far
+                        self.view.user_live(" ".join([*self._turn, text]))
                         if self.speaking and self._is_barge_in(text):
                             await self._cut_reply("user")
+                    case CaptionFinal() if self._final_replaced:
+                        self._final_replaced = False  # late: these words already went to Pi
+                        self._live.finish(event.text)
                     case CaptionFinal(text=text):
-                        self._awaiting_final = False
+                        self._awaiting_final, self._interim = False, ""
                         self.trace.write("caption_final", text=text)
+                        self._live.finish(text)
                         if self._is_echo(text):
                             self.trace.write("echo_ignored", text=text)
                         elif text.strip():
@@ -415,6 +433,14 @@ class PiVoiceLoop:
         deadline = time.monotonic() + 2.5
         while self._awaiting_final and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+        if self._awaiting_final and not self._user_active and self._interim.strip():
+            # Seen live: the whole sentence was on screen, but its final transcript never came and it was lost.
+            text, self._interim = self._interim.strip(), ""
+            self._awaiting_final, self._final_replaced = False, True
+            self.trace.write("caption_final_missing", text=text)
+            self._live.finish(text)
+            if not self._is_echo(text):
+                self._turn.append(text)
         if self._user_active or not self._turn:
             return
         if self.turn_mode == "tap" and self.recording:
@@ -692,6 +718,15 @@ class PiVoiceLoop:
             if done is not None and self._says.empty() and (not self._dropping_reply or self._outdated(text)):
                 done()
 
+    async def _send_line(self, text: str) -> None:
+        """Give the voice a line. If it is still busy with an older one (the user cut it off), what is left of that one,
+        including its end, must not be taken for this line. (Seen live: after an interruption the next line was
+        counted as spoken before it made a sound.)"""
+        self._stale_turn = self._turn_open
+        self._turn_open = True
+        with contextlib.suppress(Exception):
+            await self.speaker.say(text)
+
     async def _perform(self, text: str) -> bool:
         """Have the voice say one line. False if it has to be said again: no sound, or the connection or key changed."""
         await self._key_ready.wait()
@@ -711,8 +746,7 @@ class PiVoiceLoop:
         self._last_audio_at = time.monotonic()
         if self._outdated(text):  # answered while the connection was opening
             return True
-        with contextlib.suppress(Exception):
-            await self.speaker.say(text)
+        await self._send_line(text)
         while not self._reply_done.is_set():
             if self._outdated(text):
                 await self._stop_playback()
@@ -725,6 +759,7 @@ class PiVoiceLoop:
                     return True
                 with contextlib.suppress(Exception):
                     await self.speaker._reconnect()  # type: ignore[attr-defined]
+                self._turn_open = self._stale_turn = False  # nothing more comes from the old connection
                 return False
             await asyncio.sleep(0.05)
         return True
@@ -786,6 +821,7 @@ class PiVoiceLoop:
             if switched is not None:
                 switched(kind, old, key.slot, utterance_lost, key.id)
             self._push_status()
+            self._turn_open = self._stale_turn = False
             self._key_switches += 1  # the speak loop says the interrupted line again
         except Exception as error:  # never leave the voice waiting for a switch that failed
             self.trace.write("loop_error", where="_switch_key", error=scrub(repr(error)))
@@ -797,6 +833,8 @@ class PiVoiceLoop:
         async for event in self.speaker.events():
             try:
                 match event:
+                    case AgentAudio() | AgentText() if self._stale_turn:
+                        pass
                     case AgentAudio(pcm16_24k=audio):
                         self.track.audio_received(len(audio))
                         self._line_audio.set()
@@ -811,8 +849,12 @@ class PiVoiceLoop:
                                 and not STAGE_DIRECTION.search(self._current_say)):
                             await self._redo_line()
                     case TurnComplete():
-                        self.track.reply_ended()
-                        self._reply_done.set()
+                        if self._stale_turn:
+                            self._stale_turn = False
+                        elif self._line_audio.is_set() or not self._turn_open:  # an end without a sound is not this line's
+                            self._turn_open = False
+                            self.track.reply_ended()
+                            self._reply_done.set()
                     case Usage(tokens=tokens):
                         for key, n in tokens.items():
                             self.tokens[key] = self.tokens.get(key, 0) + n
@@ -853,8 +895,7 @@ class PiVoiceLoop:
         self._speaking_until = 0.0
         self._speaker_levels.clear()
         self._voiced = ""
-        with contextlib.suppress(Exception):
-            await self.speaker.say(self._current_say)  # a new script interrupts the current one
+        await self._send_line(self._current_say)  # a new script interrupts the current one
         self._reply_done.clear()  # wait for the redone line, not the one that was cut
         self._dropping_reply = False
 
