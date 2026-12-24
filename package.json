@@ -1,6 +1,6 @@
 {
   "name": "voice-duo",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "type": "module",
   "description": "A voice layer for coding agents: the agent writes the words, a live voice speaks them. Works with Pi.",
   "keywords": [

@@ -32,7 +32,7 @@ Keep both in sync with the code.
 
 ## Checks
 
-- `uv run pytest -q tests` and `node --test tests/risky.test.ts` must pass; add a unit test for every bug you fix. Unit tests
+- `uv run pytest -q tests` and `node --test tests/*.test.ts` must pass; add a unit test for every bug you fix. Unit tests
   use fakes: no key, network or microphone.
 - Load the extension with `pi -e <this folder>` in a scratch project, not in this repo.
 - When behavior, a command or a default changes, update README.md, docs/ and `USAGE` in the same change.

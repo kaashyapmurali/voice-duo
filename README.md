@@ -128,7 +128,7 @@ From a clone of this repository, run the unit tests before and after a change (t
 
 ```bash
 uv run pytest -q tests
-node --test tests/risky.test.ts   # which commands need approval; needs Node 22.18 or later
+node --test tests/*.test.ts   # which commands need approval, and start messages; needs Node 22.18 or later
 ```
 
 [AGENTS.md](AGENTS.md) has the code map and the rules to keep.

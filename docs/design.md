@@ -44,8 +44,10 @@ fixed lines from voice-duo itself: the hold line, approval questions and "was th
   tables, formulas, images); its prose is folded into "Pi's notes" (opt+r or `/voice notes`), separate from tool
   output (Ctrl+O). Pi draws only when asked or when a picture is clearly easier, and only with a screen
   (`/voice screen on|off` is sent with every turn); the Say line then walks through the picture.
-- **Measured:** about 3 s median from the user's last word to voice-duo's first word in end-to-end runs (scripted Pi; real
-  Pi adds its own writing time).
+- **Measured:** about 4 s from the user's last word to voice-duo's first word with a real model (one spoken session, 7 turns, 3.7
+  to 5.8 s; Claude Opus 5.6, low thinking): about 1.25 s to be sure the turn is over, 2 s for Pi's first sentence, 0.5 s
+  for the voice to start. With a scripted Pi, about 3 s. A sentence followed by a tool call is passed on when its text block
+  ends (`opening.ts`), not when the whole call is written.
 
 ### 0.1 Compared with "talker decides"
 
@@ -58,7 +60,7 @@ comparison or from other products.
 |---|---|---|
 | Deciding what the user meant, what gets said | the voice model | Pi |
 | Turn-taking, interruptions | the voice model (server side) | voice-duo (local voice detector and transcriber) |
-| Time to first sound | about 1 to 2 s, a filler acknowledgment | about 3 s in scripted runs, Pi's real opening sentence |
+| Time to first sound | about 1 to 2 s, a filler acknowledgment | about 4 s, Pi's real opening sentence |
 | Invented claims ("the pane is closed", "all tests pass" before anything ran) | several per session | none seen |
 | Double answers, repeated updates, reworded requests | frequent | rare; Pi gets the transcript as it is |
 | Long answers | cut or shortened to a headline | Pi writes a spoken version for the length needed |
@@ -67,7 +69,7 @@ comparison or from other products.
 | Cost | the voice model listens all the time | only speech is sent, to the transcriber |
 
 The trade-off: "talker decides" buys responsiveness with a second mind that knows the least, and its confident
-mistakes are the worst failure for a coding agent. voice-duo buys truthfulness and coherence with about 1.5 s more latency.
+mistakes are the worst failure for a coding agent. voice-duo buys truthfulness and coherence with about 2 to 3 s more latency.
 For developers and long agentic work, Pi drives: voice-duo's design is the default. The gap is responsiveness, to be closed
 without giving decisions back to the voice: a non-verbal thinking cue (built), then possibly a fast first sentence
 from a small model limited to acknowledgments, measured first. Claim still to be tested: one mind reduces invented

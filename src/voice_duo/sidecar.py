@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from voice_duo.activity import Activity
-from voice_duo.audio import AudioBridge, MicrophoneDenied
+from voice_duo.audio import AudioBridge, HelperBuildFailed, MicrophoneDenied
 from voice_duo.captions import CaptionStream
 from voice_duo.config import Settings, user_settings
 from voice_duo.keys import NoKey, get_key, next_free_key, paid_keys, problem_kind, scrub
@@ -377,11 +377,15 @@ async def run_pi_sidecar(settings: Settings, workdir: Path, autostart: bool) -> 
     try:
         wire.send("note", text="opening the microphone (the first time also builds a small audio helper)…")
         await bridge.start(on_wait=lambda: wire.send("ask_microphone"))
-    except (MicrophoneDenied, TimeoutError) as error:
-        denied = isinstance(error, MicrophoneDenied)
-        wire.send("start_failed", message=(
-            "your terminal app may not use the microphone. Allow it under System Settings > Privacy & Security > "
-            "Microphone, restart the terminal, then type /voice on" if denied else f"{error}. Try /voice on again"))
+    except (MicrophoneDenied, HelperBuildFailed, TimeoutError) as error:
+        if isinstance(error, MicrophoneDenied):
+            problem = ("your terminal app may not use the microphone. Allow it under System Settings > Privacy & Security > "
+                       "Microphone, restart the terminal, then type /voice on")
+        elif isinstance(error, HelperBuildFailed):
+            problem = f"{error}, then try /voice on again"
+        else:
+            problem = f"{error}. Try /voice on again"
+        wire.send("start_failed", message=problem)
         await bridge.close()
         return 0
     trace.write("start", mode="sidecar", brain="pi", model=settings.speaker_model, tier=tier, workdir=str(workdir))

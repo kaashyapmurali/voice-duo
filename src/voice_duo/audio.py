@@ -24,13 +24,22 @@ SPEAKER_RATE = 24_000  # Hz, 16-bit mono PCM to the helper
 _HEADER = struct.Struct("<cI")
 
 
+class HelperBuildFailed(RuntimeError):
+    """The Swift audio helper could not be compiled, usually because Apple's command line tools are missing."""
+
+
 def ensure_helper() -> Path:
     """Compile the Swift helper if it is missing or older than its source."""
     if not HELPER_BINARY.exists() or HELPER_BINARY.stat().st_mtime < HELPER_SOURCE.stat().st_mtime:
         HELPER_BINARY.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["swiftc", "-O", "-suppress-warnings", str(HELPER_SOURCE), "-o", str(HELPER_BINARY)], check=True
-        )
+        try:
+            subprocess.run(
+                ["swiftc", "-O", "-suppress-warnings", str(HELPER_SOURCE), "-o", str(HELPER_BINARY)], check=True
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise HelperBuildFailed(
+                "the audio helper could not be built. Install Apple's command line tools (xcode-select --install)"
+            ) from error
     return HELPER_BINARY
 
 

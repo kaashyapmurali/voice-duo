@@ -56,7 +56,7 @@ No microphone, voice process or extra Pi tool is active until the user presses i
 
 While voice is on, the button is at the start of the widget, and Pi's footer shows its state. `opt+v` presses it, and so does a click in fullscreen mode:
 
-- ◌ STARTING · 🎙 MIC ON (press to turn it off) · ⏸ MIC OFF · 🔊 DUO TALKING (press to stop it) · ○ VOICE PAUSED
+- ◌ STARTING (after 3 s it says what it is doing; after 45 s a warning says how to stop or check it) · 🎙 MIC ON (press to turn it off) · ⏸ MIC OFF · 🔊 DUO TALKING (press to stop it) · ○ VOICE PAUSED
 - In tap mode: 🎙 TAP TO TALK and ● RECORDING (press to send). While recording, pauses do not send the turn to Pi (speech is
   still transcribed as you talk). About half a second before the tap is included, so the first word is not lost.
 

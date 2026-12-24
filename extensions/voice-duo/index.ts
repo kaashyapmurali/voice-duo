@@ -23,7 +23,9 @@ import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, type ExtensionContext, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Box, Markdown, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { partialToSend } from "./opening.ts";
 import { riskOf, TOO_LONG } from "./risky.ts";
+import { EXPLAIN_AFTER_MS, EXPLANATION, slowStart, WARN_AFTER_MS } from "./startup.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const USER_SETTINGS = resolve(homedir(), ".config", "voice-duo", "settings.json"); // read by the sidecar too
@@ -298,6 +300,7 @@ function talkButton(s: ButtonState): { icon: string; label: string; hint: string
 	return { icon: "🎙", label: "MIC ON", hint: "listening · click or opt+v to mute", fg: "success", bg: "toolSuccessBg" };
 }
 
+const WAITING_FOR_ACCESS = "waiting for microphone access";
 const OFF_BUTTON = { icon: "○", label: "VOICE-DUO OFF", hint: "opt+v to talk", fg: "dim", bg: "toolPendingBg" };
 
 function buttonWidth(b: { icon: string; label: string }): number {
@@ -616,7 +619,7 @@ export default function voiceDuo(pi: ExtensionAPI) {
 				if (ctx) void askPaid(ctx, message as PaidKey).then((yes) => yes && useKey(ctx, message as PaidKey));
 				break;
 			case "ask_microphone":
-				state.note = "waiting for microphone access";
+				state.note = WAITING_FOR_ACCESS;
 				ctx?.ui.notify("macOS is asking whether your terminal app may use the microphone. Choose Allow to talk.", "info");
 				break;
 			case "start_failed":
@@ -882,6 +885,20 @@ export default function voiceDuo(pi: ExtensionAPI) {
 		];
 		const child = spawn("uv", args, { cwd: ctx.cwd, env: process.env });
 		sidecar = child;
+		stderrTail = "";
+		// The voice process reports its own steps, but not before uv has it running: a first start can sit there a while.
+		const timers = [
+			setTimeout(() => {
+				if (sidecar !== child || !state.starting || state.note) return;
+				state.note = EXPLANATION;
+				requestRender?.();
+			}, EXPLAIN_AFTER_MS),
+			setTimeout(() => {
+				if (sidecar === child && state.starting && state.note !== WAITING_FOR_ACCESS) ctx.ui.notify(slowStart(stderrTail), "warning");
+			}, WARN_AFTER_MS),
+		];
+		for (const timer of timers) timer.unref();
+		child.once("exit", () => timers.forEach(clearTimeout));
 		let buffer = "";
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
@@ -1062,9 +1079,11 @@ export default function voiceDuo(pi: ExtensionAPI) {
 		const message = event.message as { role?: string; content?: Array<{ type: string; text?: string }> };
 		if (message.role !== "assistant") return;
 		const text = textOf(message);
-		if (text.length > 600 || text.length <= partialSentAt || !/[.!?:]\s|\n/.test(text.slice(partialSentAt))) return;
+		const kind = (event.assistantMessageEvent as { type?: string } | undefined)?.type;
+		const partial = partialToSend(text, partialSentAt, kind === "text_end" || kind === "toolcall_start");
+		if (partial === undefined) return;
 		partialSentAt = text.length;
-		forward("assistant_partial", { text, msg: messageIndex });
+		forward("assistant_partial", { text: partial, msg: messageIndex });
 	});
 	pi.on("message_end", async (event) => {
 		const message = event.message as { role?: string; content?: Array<{ type: string; text?: string }> };
